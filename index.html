@@ -4204,7 +4204,7 @@ async function savePacket(btn,list,kind,name){
     else if(e?.code==="fetch")toast("Couldn't load one of the PDFs. Try again.");
     else if(e?.code==="too_large")toast("That file is too big. Save rooms one at a time.");
     else{console.error(e);toast("Couldn't build that packet. "+(e?.message||""))}
-  }finally{btn.disabled=false;btn.textContent=label}
+  }finally{btn.disabled=false;btn.textContent=label;window.__pkDone&&window.__pkDone()}
 }
 document.addEventListener("click",e=>{
   const b=e.target.closest("button[data-pk],button[data-allpk]");if(!b)return;e.preventDefault();
