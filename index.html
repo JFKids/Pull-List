@@ -3652,6 +3652,7 @@ const addDays=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
 const DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'],MONS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const h12=d=>{const h=d.getHours()%12||12;return `${pad(h)}:${pad(d.getMinutes())} ${d.getHours()<12?'AM':'PM'}`};
 
+const LG_KIDS=200;   // kids in the 10:00 Large Group, for anything the lesson lists per kid
 const ACT_OPT=/^\s*coloring\s*\/\s*activity\s+page\s*$/i;  // the form's "Coloring/Activity Page" choice
 function buildWeek(csvText,cur,PI,sunday,now){
   PI=PI||{parts:{},takehome:{},memory_verse:{}};now=now||new Date();
@@ -3727,6 +3728,22 @@ function buildWeek(csvText,cur,PI,sunday,now){
       print:[{kind:'part',id:'memory-verse',activity:'Memory Verse',group:'All',what:'Memory Verse page',rule:{k:'fixed',n:1},paper:'plain',duplex:false,cut:false,note:'Every room gets one for the month',pdf:PI.memory_verse[sunday].pdf,pdf_pages:1,pdf_from:1,pdf_to:1,part_pages:1,src_file:'Teaching slides',pages:[1]}]});
     const o={};for(const k of ['key','hour','room','teachers','grades','headcount','headcount_source','raw_counts','requests','submitted','late'])o[k]=R[k];o.activities_page=R.activities_page||null;
     outRooms.push({...o,group,activities:acts})}
+  /* The 10:00 Large Group gets its own bin every week, straight from the lesson (it never sends the form).
+     Only supplies the team pulls go in it: no Bible, slides or video. Headcount 200. It goes to the large group room. */
+  const LG=week.groups['Large Group'];
+  if(LG&&LG.activities&&LG.activities.length){const acts=[];
+    const LGORD=['welcome','find it in the bible','bible teaching','wrap-up'],lgo=a=>{const i=LGORD.indexOf(String(a.name||'').toLowerCase());return i<0?9:i};
+    for(const a of [...LG.activities].sort((x,y)=>lgo(x)-lgo(y))){const items=[],prints=[];
+      for(let s of a.supplies){s=s.replace(/\b(tall|large|small|big),\s+/g,'$1 ');
+        for(let piece of splitTop(s)){piece=piece.trim();if(!piece||piece.startsWith('('))continue;
+          const q=qtyRule(piece);q.class=classify(q.item);q.key=canon(q.item);
+          if(q.class!=='pull'||items.some(x=>x.key===q.key&&x.kind===q.kind))continue;
+          items.push(q)}}
+      (PI.parts[`${sunday}|Large Group|${a.name}`]||[]).forEach((p,i)=>prints.push({kind:'part',id:`Large Group|${a.name}|${i}`,activity:a.name,group:'Large Group',what:p.what,rule:p.rule,paper:p.paper,duplex:p.duplex,cut:p.cut,note:p.note,pdf:p.pdf,pdf_pages:p.pdf_pages,pdf_from:p.pdf_from,pdf_to:p.pdf_to,part_pages:p.part_pages,src_file:p.src_file,pages:p.pages}));
+      if(!items.length&&!prints.length)continue;
+      acts.push({name:a.name,phase:'Large Group',group:'Large Group',matched:true,items,print:prints})}
+    if(acts.length)outRooms.push({key:'10:00|Large Group',hour:'10:00',room:'Large Group',teachers:['Large group host'],grades:[],headcount:LG_KIDS,headcount_source:'form',
+      raw_counts:[],requests:[],submitted:[],late:false,activities_page:null,group:'Large Group',large_group:true,drop_off:'Large group room',activities:acts})}
   const order={'8:30':0,'10:00':1,'11:30':2,'?':3};
   const cmp=(a,b)=>a<b?-1:a>b?1:0;
   const GORD={Younger:0,Older:1};
@@ -4022,7 +4039,7 @@ function stats(){
   const pj=printItems(),pi=pullItems(),bins=P.rooms.length;
   const done=(arr,pre)=>arr.filter(x=>c[pre(x)]).length;
   const ch=(t,cls)=>`<span class="chip ${cls||""}">${t}</span>`;
-  el.innerHTML=[ch(`${P.rooms.length} rooms submitted`),
+  el.innerHTML=[ch(`${P.rooms.filter(r=>!r.large_group).length} rooms submitted`),
     need?ch(`${need} headcount${need>1?"s":""} needed`,"warn"):ch("Headcounts set","ok"),
     (()=>{const ids=S.printView==="acts"?pj.map(j=>j.id):roomPackets().flatMap(x=>[x.info.plain?"print|room|"+x.r.key:null,x.info.card?"print|card|"+x.r.key:null]).filter(Boolean);const d=ids.filter(i=>c[i]).length;return ch(`Printed ${d}/${ids.length}`,d===ids.length&&ids.length?"ok":"")})(),
     ch(`Pulled ${done(pi,i=>"pull|"+i.key)}/${pi.length}`,done(pi,i=>"pull|"+i.key)===pi.length&&pi.length?"ok":""),
@@ -4030,7 +4047,7 @@ function stats(){
     P.not_submitted?.length?ch(`${P.not_submitted.length} rooms missing`,"bad"):""].join("");
 }
 const GORD={Younger:0,Older:1},HORD={'8:30':0,'10:00':1,'11:30':2};
-const band=r=>`${r.hour==="?"?"Hour unknown":r.hour} ${r.group==="Younger"?"Younger":r.group==="Older"?"Older":""}`.trim();
+const band=r=>`${r.hour==="?"?"Hour unknown":r.hour} ${r.group==="Younger"?"Younger":r.group==="Older"?"Older":r.large_group?"Large Group":""}`.trim();
 const gradeN=r=>{const g=(r.grades||[]).flatMap(x=>[...String(x).matchAll(/\d/g)].map(m=>+m[0]));return g.length?Math.min(...g):9};
 function sortRooms(P){if(P?.rooms&&!P._sorted){P.rooms.sort((a,b)=>((HORD[a.hour]??3)-(HORD[b.hour]??3))||((GORD[a.group]??2)-(GORD[b.group]??2))||(gradeN(a)-gradeN(b))||(a.room<b.room?-1:a.room>b.room?1:0));try{Object.defineProperty(P,"_sorted",{value:true})}catch(_){}}}
 function render(){
@@ -4100,10 +4117,10 @@ const ck=(id,label)=>`<input type="checkbox" class="ck" data-ck="${esc(id)}" ${S
 
 function rCount(){
   const P=S.plan,rows=P.rooms.map(r=>{
-    const flag=r.headcount==null?`<span class="flag bad">Needs a number</span>`:(r.headcount_source!=="form"?`<span class="flag warn">Teacher left it blank. Using ${esc(r.headcount_source)}</span>`:`<span class="flag ok">From form</span>`);
+    const flag=r.large_group?`<span class="flag ok">Standing number for Large Group</span>`:r.headcount==null?`<span class="flag bad">Needs a number</span>`:(r.headcount_source!=="form"?`<span class="flag warn">Teacher left it blank. Using ${esc(r.headcount_source)}</span>`:`<span class="flag ok">From form</span>`);
     const val=S.prog.headcounts?.[r.key]??"";
-    return `<tr><td><b>${esc(band(r))}</b> · ${esc(r.room)}</td><td>${esc(r.teachers.join(", "))}<div class="small">They wrote: “${esc(r.raw_counts.join(" / "))}”</div></td><td>${flag}</td>
-      <td class="q">${r.headcount??"—"}</td><td><input type="number" min="0" max="80" id="hc-${esc(r.key)}" data-hc="${esc(r.key)}" value="${esc(val)}" placeholder="${r.headcount??""}" aria-label="Headcount for ${esc(r.room)}"></td></tr>`}).join("");
+    return `<tr><td><b>${esc(band(r))}</b>${r.large_group?"":` · ${esc(r.room)}`}</td><td>${esc(r.teachers.join(", "))}${r.large_group?"":`<div class="small">They wrote: “${esc(r.raw_counts.join(" / "))}”</div>`}</td><td>${flag}</td>
+      <td class="q">${r.headcount??"—"}</td><td><input type="number" min="0" max="${r.large_group?400:80}" id="hc-${esc(r.key)}" data-hc="${esc(r.key)}" value="${esc(val)}" placeholder="${r.headcount??""}" aria-label="Headcount for ${esc(r.room)}"></td></tr>`}).join("");
   $("#view").innerHTML=`<h2>Headcounts</h2><p class="sub">Fix any room marked “Needs a number.”</p>
   <div class="tablewrap"><table><thead><tr><th>Room</th><th>Teacher</th><th>Source</th><th>Using</th><th>Last week's attendance</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -4356,18 +4373,18 @@ function rArrange(){
   const PK=new Map(roomPackets().map(x=>[x.r.key,x])),dis=DL===null?"disabled title=\"Downloads aren't available in this view\"":"";
   /* the room's whole packet (and cardstock, if it has any), same files as the Print tab */
   const pkBtns=r=>{const x=PK.get(r.key);if(!x||(!x.info.plain&&!x.info.card))return "";const pid="print|room|"+r.key,cid="print|card|"+r.key;
-    return `<h4>Class packet</h4><div class="acts binpk">${x.info.plain?`<button class="btn primary" data-pk="${esc(r.key)}" data-kind="plain" ${dis}>Print class packet</button><span class="small">${packetSheets(x.info.plain)+1} sheets, two-sided${c[pid]?" · printed":""}</span>`:""}</div>
+    return `<h4>${r.large_group?"Large Group packet":"Class packet"}</h4><div class="acts binpk">${x.info.plain?`<button class="btn primary" data-pk="${esc(r.key)}" data-kind="plain" ${dis}>Print ${r.large_group?"Large Group":"class"} packet</button><span class="small">${packetSheets(x.info.plain)+1} sheets, two-sided${c[pid]?" · printed":""}</span>`:""}</div>
       ${x.info.card?`<div class="acts binpk"><button class="btn" data-pk="${esc(r.key)}" data-kind="card" ${dis}>Print cardstock</button><span class="small">${packetSheets(x.info.card)} sheets of cardstock, ${x.info.card.twoSided?"two-sided":"one-sided"}${c[cid]?" · printed":""}</span></div>`:""}
       ${x.info.missing.length?`<div class="small"><span class="flag bad">set headcount</span> ${esc(x.info.missing.map(m=>m.activity).join(", "))} left out until it's set</div>`:""}`};
-  let h=`<h2>Breakroom bins</h2><p class="sub">One bin per room. Rooms that meet at two hours get two bins.</p>`;
+  let h=`<h2>Breakroom bins</h2><p class="sub">One bin per room. Rooms that meet at two hours get two bins. The 10:00 Large Group bin goes to the large group room.</p>`;
   const li=x=>`<li class="binitem ${c[x.id]?"done":""}"><label>${ck(x.id,"In the bin: "+x.t)}<span>${esc(x.t)}${x.note?` <span class="small">(${esc(x.note)})</span>`:""}${binCl(x.id)}</span></label></li>`;
   for(const hr of hours){
     h+=`<div class="hour">${esc(hr)}</div><div class="grid">`;
     for(const r of P.rooms.filter(x=>band(x)===hr)){const n=hc(r),id="bin|"+r.key,ready=!!c[id],B=binItems(r,J);
       const done=B.all.filter(x=>c[x.id]).length;
-      h+=`<div class="card ${ready?"ready":""}"><h3>${esc(r.room)}<span class="hc">${n??"?"} kids · ${esc(r.group||"")}</span></h3><div class="who">${esc(r.teachers.join(", "))}${r.late?' · <span class="flag warn">late</span>':""}${r.std_class?' · <span class="flag ok">standing class</span>':""}</div>
+      h+=`<div class="card ${ready?"ready":""}"><h3>${esc(r.room)}<span class="hc">${n??"?"} kids · ${esc(r.group||"")}</span></h3><div class="who">${esc(r.teachers.join(", "))}${r.drop_off?` · <span class="flag ok">Goes to the ${esc(r.drop_off.toLowerCase())}</span>`:""}${r.late?' · <span class="flag warn">late</span>':""}${r.std_class?' · <span class="flag ok">standing class</span>':""}</div>
         ${r.std_class?picksBox(r):""}
-        <h4>Activities they picked</h4><ul>${r.activities.map(a=>`<li>${esc(a.name)}${a.matched?"":' <span class="flag warn">not in this week\'s lesson</span>'}</li>`).join("")}</ul>
+        <h4>${r.large_group?"Large Group this week":"Activities they picked"}</h4><ul>${r.activities.map(a=>`<li>${esc(a.name)}${a.matched?"":' <span class="flag warn">not in this week\'s lesson</span>'}</li>`).join("")}</ul>
         ${B.sup.length?`<h4>Supplies</h4><ul class="bin">${B.sup.map(li).join("")}</ul>`:""}
         ${B.prt.length?`<h4>Printed</h4><ul class="bin">${B.prt.map(li).join("")}</ul>`:""}
         ${B.std.length||B.notes.length||B.skipped.length?`<h4>Standing requests</h4>${B.notes.map(t=>`<p class="stdnote">${esc(t)}</p>`).join("")}${B.std.length?`<ul class="bin">${B.std.map(li).join("")}</ul>`:""}${B.skipped.length?`<p class="small">Left out on request: ${esc(B.skipped.join(", "))}</p>`:""}`:""}
@@ -4821,9 +4838,9 @@ $("#chatClear").onclick=()=>{CHAT.ctl?.abort();CHAT.turns=[];saveChat();drawChat
     if(!P||!(P.rooms||[]).length){
       out.push({n:"Materials Request form",tab:"preview",go:"Preview",state:"todo",text:"No answers yet for this Sunday. The form closes Wednesday at noon."});
       return out;}
-    const miss=(P.not_submitted||[]).length,late=P.rooms.filter(r=>r.late).length;
+    const miss=(P.not_submitted||[]).length,late=P.rooms.filter(r=>r.late).length,nRooms=P.rooms.filter(r=>!r.large_group).length;
     out.push({n:"Materials Request form",tab:"order",go:"Who's missing",state:miss?"warn":"done",
-      text:`${P.rooms.length} rooms answered${miss?`, ${miss} still missing`:""}${late?`, ${late} late`:""}. Closes ${P.cutoff||"Wednesday at noon"}.`});
+      text:`${nRooms} rooms answered${miss?`, ${miss} still missing`:""}${late?`, ${late} late`:""}. Closes ${P.cutoff||"Wednesday at noon"}.`});
     const need=P.rooms.filter(r=>needsCount(r)&&S.prog.headcounts?.[r.key]==null).length;
     out.push({n:"Headcounts",tab:"count",go:"Headcounts",state:need?"warn":"done",text:need?`${need} room${need>1?"s":""} need a number`:"Every room has a number"});
     const pkIds=roomPackets().flatMap(x=>[x.info.plain?"print|room|"+x.r.key:null,x.info.card?"print|card|"+x.r.key:null]).filter(Boolean),thIds=takeHomeBulk().map(x=>x.id),ids=pkIds.concat(thIds),pd=ids.filter(i=>c[i]).length;
@@ -4938,9 +4955,9 @@ $("#chatClear").onclick=()=>{CHAT.ctl?.abort();CHAT.turns=[];saveChat();drawChat
         const [w,p]=await Promise.all([S.db.doc("weeks/"+d).get(),S.db.doc("progress/"+d).get()]);
         const plan=w.exists?w.data().plan:null;if(!plan)continue;
         S.plan=plan;S.prog=p.exists?{checks:{},headcounts:{},...p.data()}:{checks:{},headcounts:{}};
-        const c=S.prog.checks||{},kids=plan.rooms.reduce((t,r)=>t+(hc(r)||0),0),pi=pullItems(),pk=roomPackets();
+        const c=S.prog.checks||{},kids=plan.rooms.filter(r=>!r.large_group).reduce((t,r)=>t+(hc(r)||0),0),pi=pullItems(),pk=roomPackets();
         pi.forEach(i=>{const e=supply[i.label]||(supply[i.label]={n:0,weeks:0});e.n+=i.total;e.weeks++});
-        rows.push({d,rooms:plan.rooms.length,kids,late:plan.rooms.filter(r=>r.late).length,missing:(plan.not_submitted||[]).length,
+        rows.push({d,rooms:plan.rooms.filter(r=>!r.large_group).length,kids,late:plan.rooms.filter(r=>r.late).length,missing:(plan.not_submitted||[]).length,
           sheets:pk.reduce((t,x)=>t+(x.info.plain?packetSheets(x.info.plain)+1:0),0),pulled:pi.filter(i=>c["pull|"+i.key]).length,items:pi.length,
           bins:plan.rooms.filter(r=>c["bin|"+r.key]).length,order:pi.filter(i=>NEED(invOf(i.key)?.status)).length});
       }
